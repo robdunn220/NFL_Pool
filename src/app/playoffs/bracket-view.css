@@ -1,0 +1,289 @@
+:host {
+  display: block;
+  --pick: var(--blue);
+  --pick-bg: var(--blue-soft);
+  --good: var(--field);
+  --good-bg: #e9f6ed;
+  --bad: var(--red);
+  --bad-bg: #fdecee;
+}
+
+/* Row 1 holds every round's heading, so a heading that wraps lowers all four columns alike. */
+.bracket {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(200px, 1fr));
+  grid-template-rows: auto 1fr;
+  column-gap: 1.1rem;
+  overflow-x: auto;
+  padding-bottom: 0.5rem;
+}
+
+.round {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+.confs {
+  display: flex;
+  flex-direction: column;
+}
+.round h2 {
+  font-size: 0.95rem;
+  margin-bottom: 0.6rem;
+}
+.round h2 small {
+  display: block;
+  font-weight: 400;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  margin-top: 0.15rem;
+}
+
+/* AFC and NFC each get half the column, and their games split it into equal rows, each game
+   centered in its row: a game sits exactly level with the midpoint of the two that feed it. */
+.conf {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding: 0.5rem 0;
+}
+.games {
+  flex: 1;
+  display: grid;
+  grid-auto-rows: 1fr;
+  align-items: center;
+}
+.games > .game {
+  margin: 0.375rem 0;
+}
+.conf + .conf {
+  border-top: 1px dashed var(--border);
+}
+.conf-head {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.2;
+  font-weight: 700;
+}
+.conf[data-conf='AFC'] .conf-head {
+  color: var(--red);
+}
+.conf[data-conf='NFC'] .conf-head {
+  color: var(--navy-600);
+}
+
+.game {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.game.sb {
+  border: 2px solid var(--gold);
+}
+.game-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  padding: 0.3rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+.game-meta span:first-child {
+  font-weight: 600;
+}
+.game-result {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  padding: 0.3rem 0.6rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.team {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 0.5rem 0.6rem;
+  min-height: 2.6rem;
+  cursor: pointer;
+}
+.team + .team {
+  border-top: 1px solid var(--border);
+}
+.team:not(:disabled):hover {
+  background: var(--pick-bg);
+}
+.team:disabled {
+  cursor: default;
+}
+.team.tbd .name {
+  color: var(--text-muted);
+  font-style: italic;
+  font-weight: 400;
+  font-size: 0.82rem;
+}
+.seed {
+  width: 1.1rem;
+  text-align: right;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.logo {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  flex: none;
+}
+.team .name {
+  flex: 1;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mark {
+  font-weight: 700;
+}
+.team.picked {
+  background: var(--pick-bg);
+  box-shadow: inset 3px 0 0 var(--pick);
+}
+.team.picked .name {
+  color: var(--pick);
+  font-weight: 700;
+}
+.team.correct {
+  background: var(--good-bg);
+  box-shadow: inset 3px 0 0 var(--good);
+}
+.team.correct .name,
+.team.correct .mark {
+  color: var(--good);
+}
+.team.wrong {
+  background: var(--bad-bg);
+  box-shadow: inset 3px 0 0 var(--bad);
+}
+.team.wrong .name {
+  color: var(--bad);
+  text-decoration: line-through;
+}
+.team.wrong .mark {
+  color: var(--bad);
+}
+
+/* Your pick to win this game, after a different team really took its slot. */
+.was {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.72rem;
+  color: var(--bad);
+  background: var(--bad-bg);
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  text-decoration: line-through;
+}
+.team.lost-pick {
+  box-shadow: inset 3px 0 0 var(--bad);
+}
+.team.lost-pick .mark {
+  color: var(--bad);
+}
+
+/* Phones: one round per screen, swipe or tap a tab to move between them. */
+.round-tabs {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .round-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.25rem;
+    position: sticky;
+    top: 3.4rem;
+    z-index: 2;
+    margin: 0 -1rem 0.75rem;
+    padding: 0.5rem 1rem;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+  }
+  .round-tabs button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.1rem;
+    padding: 0.4rem 0.2rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .round-tabs button small {
+    font-size: 0.7rem;
+    font-weight: 500;
+  }
+  .round-tabs button.active {
+    background: var(--surface);
+    border-color: var(--border);
+    color: var(--text);
+  }
+  .round-tabs button.active small {
+    color: var(--pick);
+  }
+
+  .bracket {
+    display: flex;
+    align-items: flex-start;
+    gap: 0;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding-bottom: 0;
+  }
+  .bracket::-webkit-scrollbar {
+    display: none;
+  }
+  .round {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 100%;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    padding: 0 1px;
+  }
+  .round h2 {
+    display: none;
+  }
+  .games {
+    grid-auto-rows: auto;
+  }
+  .conf-head.spacer {
+    display: none;
+  }
+  .team {
+    min-height: 2.9rem;
+  }
+}

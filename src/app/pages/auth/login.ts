@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../services/auth.service';
@@ -49,6 +49,9 @@ export class LoginComponent {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
 
+  /** Where to go after signing in (set by the auth guard). Only same-site paths are honored. */
+  readonly returnUrl = input<string>();
+
   protected email = '';
   protected password = '';
   protected readonly busy = signal(false);
@@ -59,7 +62,8 @@ export class LoginComponent {
     this.busy.set(true);
     try {
       await this.auth.login(this.email.trim(), this.password);
-      await this.router.navigateByUrl('/picks');
+      const back = this.returnUrl();
+      await this.router.navigateByUrl(back?.startsWith('/') && !back.startsWith('//') ? back : '/picks');
     } catch (e) {
       this.error.set((e as Error).message);
     } finally {

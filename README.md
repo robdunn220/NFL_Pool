@@ -163,10 +163,54 @@ never finalizes. The Admin page edits the active week directly — add or delete
 correct a spread, enter scores by hand, move the deadline, and change status. Everything there is
 gated by the `adminEmails` list in `config/app`, both in the UI and in the Firestore rules.
 
+## Playoff bracket
+
+A second pool on the same site, under `/playoffs`: fill out a bracket for the 14-team NFL
+playoffs before the first Wild Card kickoff. It shares accounts with the Sunday pool but has its own
+menu, colors (charcoal and gold), and data; a switcher under the nav moves between the two.
+
+| Path | Contents |
+| --- | --- |
+| `playoffs/{season}` | `{ season, teams: { 'AFC-1': name, … }, games: { id: { kickoff, winner } }, lockAt }` |
+| `playoffs/{season}/brackets/{uid}` | `{ uid, displayName, picks: { gameId: 'AFC-3' }, updatedAt }` |
+
+`{season}` is `config/app.season`, the same number the Sunday pool runs on.
+
+- **Reseeding.** After the Wild Card round the 1 seed hosts the lowest seed left and the other two
+  survivors meet, so Divisional matchups follow the Wild Card winners: in your bracket, your picks;
+  in reality, the results. See `src/app/playoffs/bracket.ts` and its tests.
+- **Scoring is by team:** Wild Card 1, Divisional 2, Conference 4, Super Bowl 8 for every team you
+  correctly advance (perfect bracket: 30). A Divisional pick counts if that team wins its
+  Divisional game, even if reseeding gave it a different opponent than in your bracket. Max
+  possible is exact: it plays out every way the remaining games can go.
+- **Hidden until lock.** Unlike the Sunday cards, brackets are private until the first kickoff,
+  enforced in `firestore.rules`. Admins can see them early (Admin → Brackets, and *Preview
+  leaderboard*).
+- **Admin** (`/playoffs/admin`): create the season's bracket; everything else can come from ESPN,
+  and any of it can be set by hand. Picks lock at the earliest kickoff (or as soon as a result goes
+  in), and a lock that has passed never moves later.
+- **ESPN sync** (`functions/src/playoffs.ts`). `syncPlayoffsScheduled` runs every 10 minutes from
+  noon to 2am Eastern in January and February:
+  - **Seeds** come from ESPN's standings (`playoffSeed`), but are only written once ESPN's Wild Card
+    schedule confirms them (2v7, 3v6, 4v5 in both conferences), only if the bracket has no seeds
+    yet, and never after picks lock. *Import seeds from ESPN* on the Admin page loads them right
+    away, projections included.
+  - **Kickoffs and winners** come from the postseason scoreboard (`seasontype=3`, weeks 1/2/3/5).
+    Games are placed on the bracket by seed: Wild Card by seed pair, the Divisional game with the
+    1 seed is DIV-1. Placeholder times (`timeValid: false`) are skipped, a winner is only ever
+    added (never cleared), and games ticked *Manual* are left alone.
+  - Tested against the real 2025 playoffs in `functions/src/playoffs.spec.ts`.
+  - `syncPlayoffsNow` is the Admin page's button (Dry run / Sync now / Import seeds), admin-only
+    like the other sync endpoints.
+- **Scoreboard.** The playoff section has its own strip under the nav: the current round's games
+  from ESPN with seeds, live scores, and a dot on each team you have winning that round (blue while
+  in play, then green or red).
+
 ## Layout
 
 ```
 src/app/
+  playoffs/                the playoff bracket: bracket logic (+ spec), service, bracket view, pages
   core/firebase.ts         lazily-initialized Firebase singletons
   models/                  Week / Game / Entry / score shapes
   scoring/scoring.ts       pure ATS scoring engine (+ scoring.spec.ts)

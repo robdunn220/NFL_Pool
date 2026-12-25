@@ -48,5 +48,33 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/admin/admin').then((m) => m.AdminComponent),
     title: 'Admin',
   },
+  // The playoff bracket: its own section of the site, with its own menu (see app.html).
+  {
+    path: 'playoffs',
+    children: [
+      { path: '', pathMatch: 'full', redirectTo: 'bracket' },
+      {
+        path: 'bracket',
+        canActivate: [authGuard],
+        loadComponent: () =>
+          import('./playoffs/pages/my-bracket').then((m) => m.MyBracketComponent),
+        title: 'My Bracket · Playoffs',
+      },
+      {
+        path: 'leaderboard',
+        canActivate: [authGuard],
+        loadComponent: () =>
+          import('./playoffs/pages/playoff-leaderboard').then((m) => m.PlayoffLeaderboardComponent),
+        title: 'Leaderboard · Playoffs',
+      },
+      {
+        path: 'admin',
+        canActivate: [adminGuard],
+        loadComponent: () =>
+          import('./playoffs/pages/playoff-admin').then((m) => m.PlayoffAdminComponent),
+        title: 'Admin · Playoffs',
+      },
+    ],
+  },
   { path: '**', redirectTo: '' },
 ];

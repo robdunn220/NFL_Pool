@@ -1,0 +1,252 @@
+/* Shared by the playoff pages (My Bracket, Leaderboard, Admin). */
+
+.container.wide {
+  max-width: 1280px;
+}
+
+.card + .card,
+.card + section {
+  margin-top: 1rem;
+}
+
+/* --- Page head stats --- */
+.head-stats {
+  display: flex;
+  gap: 0.6rem;
+  align-items: stretch;
+}
+.stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+.stat span {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.hint-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+.hint {
+  margin: 0;
+  max-width: 52rem;
+}
+.save-state {
+  font-size: 0.85rem;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.save-state.saved {
+  color: var(--field);
+}
+.save-state.error {
+  color: var(--red);
+  white-space: normal;
+}
+
+/* --- Leaderboard --- */
+.locked-board {
+  text-align: center;
+  padding: 2.5rem 1.25rem;
+}
+.locked-board h2 {
+  font-size: 1.35rem;
+  margin-bottom: 0.75rem;
+}
+.locked-board .badge {
+  margin-left: 0.4rem;
+}
+.flush {
+  padding: 0;
+}
+.strong {
+  font-weight: 700;
+}
+tr.me td {
+  background: var(--blue-soft);
+}
+.champ {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.busted .champ {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+.busted img {
+  opacity: 0.45;
+}
+
+/* --- Admin --- */
+.seed-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1.5rem;
+  margin-bottom: 1rem;
+}
+.conf-title {
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+}
+.conf-title[data-conf='AFC'] {
+  color: var(--red);
+}
+.conf-title[data-conf='NFC'] {
+  color: var(--navy-600);
+}
+.seed-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.45rem;
+}
+.seed-num {
+  width: 1.2rem;
+  text-align: right;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.seed-row input {
+  flex: 1;
+}
+.games td {
+  vertical-align: middle;
+}
+.games input,
+.games select {
+  min-width: 190px;
+}
+
+.player-tabs {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+.player-tabs button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.05rem;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.player-tabs button small {
+  font-weight: 400;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+.player-tabs button.active {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+/* --- ESPN sync --- */
+.row-buttons {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+.sync-report {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.8rem;
+  font-size: 0.85rem;
+}
+.sync-report pre {
+  margin: 0.35rem 0 0;
+  font: inherit;
+  white-space: pre-wrap;
+}
+.sync-report pre span {
+  display: block;
+}
+.text-good {
+  color: var(--field);
+  font-weight: 600;
+}
+.text-bad {
+  color: var(--red);
+  font-weight: 600;
+}
+.center {
+  text-align: center;
+}
+input.check {
+  width: auto;
+}
+
+@media (max-width: 700px) {
+  .head-stats {
+    width: 100%;
+  }
+  .stat {
+    flex: 1;
+    padding: 0.35rem 0.5rem;
+  }
+  .stat span {
+    font-size: 1.1rem;
+  }
+  .hint-row {
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .player-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .player-tabs button {
+    flex: none;
+  }
+}
+
+.kickoff-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.row-state:not(:empty) {
+  margin-top: 0.2rem;
+}
+
+.reset-card {
+  border-color: var(--red);
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+  font-size: 0.9rem;
+}
+.reset-card .btn {
+  margin-top: 0.4rem;
+}

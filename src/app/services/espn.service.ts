@@ -162,7 +162,19 @@ export function mergeLiveScores(
 export class EspnService {
   /** Games for a date range (YYYYMMDD or YYYYMMDD-YYYYMMDD); defaults to ESPN's current week. */
   async fetchScoreboard(dates?: string): Promise<EspnGame[]> {
-    const url = dates ? `${SCOREBOARD}?dates=${dates}&limit=100` : `${SCOREBOARD}?limit=100`;
+    return this.fetchUrl(dates ? `${SCOREBOARD}?dates=${dates}&limit=100` : `${SCOREBOARD}?limit=100`);
+  }
+
+  /**
+   * One week of the playoffs. `season` is the season's year (2026 for the playoffs played in
+   * January 2027); `week` is ESPN's postseason week: 1 Wild Card, 2 Divisional, 3 Conference,
+   * 5 Super Bowl.
+   */
+  async fetchPostseason(season: number, week: number): Promise<EspnGame[]> {
+    return this.fetchUrl(`${SCOREBOARD}?seasontype=3&week=${week}&dates=${season}&limit=100`);
+  }
+
+  private async fetchUrl(url: string): Promise<EspnGame[]> {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`ESPN ${res.status}`);
     const data = (await res.json()) as RawScoreboard;

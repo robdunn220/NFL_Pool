@@ -15,6 +15,7 @@ import {
   nextSundayDate,
 } from './odds';
 import { fetchScoreboard, findGame, scoresOf, toEspnDate } from './espn';
+import { PlayoffDoc, PostGame, ROUND_WEEKS, fetchRound, fetchSeeds, planSync } from './playoffs';
 
 initializeApp();
 const db = getFirestore();
@@ -284,3 +285,113 @@ export const syncScoresNow = onRequest(
     }
   },
 );
+
+// --- Playoff bracket ---
+
+interface PlayoffSyncResult {
+  changed: boolean;
+  report: string[];
+}
+
+/**
+ * Pulls seeds, kickoffs and winners for this season's playoff bracket from ESPN (see playoffs.ts).
+ *
+ * ESPN is read first, outside the transaction; the plan is then made against a fresh read of the
+ * document inside it, so an admin's edit a moment earlier is never overwritten by stale data.
+ *
+ * A scheduled run that changes nothing writes nothing — every write wakes every open browser —
+ * except to refresh `lastSync` once an hour, so the Admin page can show the sync is alive.
+ */
+async function syncPlayoffs(opts: { dryRun?: boolean; forceSeeds?: boolean; scheduled?: boolean }): Promise<PlayoffSyncResult> {
+  const season = (await db.doc('config/app').get()).data()?.['season'] as number | undefined;
+  if (!season) return { changed: false, report: ['No season is set in config/app.'] };
+  const ref = db.doc(`playoffs/${season}`);
+  const first = await ref.get();
+  if (!first.exists) {
+    return { changed: false, report: [`There's no ${season} playoff bracket yet. Create it in Playoff Admin.`] };
+  }
+  if (opts.scheduled && (first.data() as PlayoffDoc).games?.['SB']?.winner) {
+    return { changed: false, report: ['The Super Bowl is final. Nothing left to sync.'] };
+  }
+
+  const [seeds, ...weeks] = await Promise.all([
+    fetchSeeds(season).catch((e) => {
+      logger.warn('ESPN standings failed', e);
+      return null;
+    }),
+    ...ROUND_WEEKS.map((r) => fetchRound(season, r.week)),
+  ]);
+  const rounds: Record<number, PostGame[]> = {};
+  ROUND_WEEKS.forEach((r, i) => (rounds[r.round] = weeks[i]!));
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const doc = snap.data() as PlayoffDoc;
+    const now = Date.now();
+    const plan = planSync({ doc, seeds, rounds, forceSeeds: !!opts.forceSeeds, now });
+    const message = plan.report.join('\n');
+    if (opts.dryRun) return { changed: plan.changed, report: plan.report };
+
+    const lastSync = { at: now, ok: true, message };
+    const stale = !doc.lastSync || now - doc.lastSync.at > 60 * 60_000;
+    if (plan.changed) {
+      tx.set(ref, { ...plan.doc, lastSync, updatedAt: now });
+    } else if (!opts.scheduled || stale) {
+      tx.set(ref, { lastSync }, { merge: true });
+    }
+    return { changed: plan.changed, report: plan.report };
+  });
+}
+
+/** Records a failed run on the document, so the Admin page shows it rather than a stale "OK". */
+async function recordPlayoffFailure(e: unknown): Promise<void> {
+  try {
+    const season = (await db.doc('config/app').get()).data()?.['season'];
+    if (!season) return;
+    const ref = db.doc(`playoffs/${season}`);
+    if (!(await ref.get()).exists) return;
+    await ref.set({ lastSync: { at: Date.now(), ok: false, message: (e as Error).message } }, { merge: true });
+  } catch {
+    /* already logging the original error */
+  }
+}
+
+// Playoff games are played Saturday through Monday, afternoons into the night, from the Wild Card
+// round in mid-January to the Super Bowl in February. Every 10 minutes from noon to 1:50am Eastern,
+// in January and February only. It also picks up the seeds the first time ESPN's Wild Card schedule
+// confirms them, early in January.
+export const syncPlayoffsScheduled = onSchedule(
+  { schedule: '*/10 0,1,12-23 * 1,2 *', timeZone: 'America/New_York', region: REGION },
+  async () => {
+    try {
+      const { report } = await syncPlayoffs({ scheduled: true });
+      logger.info(report.join(' | '));
+    } catch (e) {
+      logger.error(e);
+      await recordPlayoffFailure(e);
+    }
+  },
+);
+
+/**
+ * The Playoff Admin page's sync button. POST body: `{ dryRun?: boolean, forceSeeds?: boolean }`.
+ * `forceSeeds` replaces the seeds with ESPN's current ones even before the Wild Card schedule is out.
+ */
+export const syncPlayoffsNow = onRequest({ region: REGION, cors: true }, async (req, res) => {
+  const denied = await requireAdmin(req.headers.authorization);
+  if (denied) {
+    res.status(denied.status).json({ ok: false, error: denied.error });
+    return;
+  }
+  const body = (typeof req.body === 'object' && req.body) || {};
+  const dryRun = !!body.dryRun;
+  try {
+    const { changed, report } = await syncPlayoffs({ dryRun, forceSeeds: !!body.forceSeeds });
+    logger.info(report.join(' | '));
+    res.json({ ok: true, dryRun, changed, report });
+  } catch (e) {
+    logger.error(e);
+    if (!dryRun) await recordPlayoffFailure(e);
+    res.status(500).json({ ok: false, error: (e as Error).message });
+  }
+});

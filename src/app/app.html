@@ -1,15 +1,31 @@
-<nav class="nav">
+<nav class="nav" [class.nav-playoffs]="section() === 'playoffs'">
   <div class="nav-inner">
-    <a class="nav-brand" routerLink="/">
-      <span class="nav-mark" aria-hidden="true">🏈</span>
-      <span>Pub 28 Sunday Pool</span>
-    </a>
+    @if (section() === 'playoffs') {
+      <a class="nav-brand" routerLink="/playoffs">
+        <span class="nav-mark" aria-hidden="true">🏆</span>
+        <span>Pub 28 Playoff Bracket</span>
+      </a>
+    } @else {
+      <a class="nav-brand" routerLink="/">
+        <span class="nav-mark" aria-hidden="true">🏈</span>
+        <span>Pub 28 Sunday Pool</span>
+      </a>
+    }
+
     <div class="nav-links">
       @if (auth.isLoggedIn()) {
-        <a routerLink="/picks" routerLinkActive="active">My Picks</a>
-        <a routerLink="/leaderboard" routerLinkActive="active">Leaderboard</a>
-        @if (auth.isAdmin()) {
-          <a routerLink="/admin" routerLinkActive="active">Admin</a>
+        @if (section() === 'playoffs') {
+          <a routerLink="/playoffs/bracket" routerLinkActive="active">My Bracket</a>
+          <a routerLink="/playoffs/leaderboard" routerLinkActive="active">Leaderboard</a>
+          @if (auth.isAdmin()) {
+            <a routerLink="/playoffs/admin" routerLinkActive="active">Admin</a>
+          }
+        } @else {
+          <a routerLink="/picks" routerLinkActive="active">My Picks</a>
+          <a routerLink="/leaderboard" routerLinkActive="active">Leaderboard</a>
+          @if (auth.isAdmin()) {
+            <a routerLink="/admin" routerLinkActive="active">Admin</a>
+          }
         }
         <span class="nav-user">{{ auth.displayName() }}</span>
         <button type="button" class="btn-ghost" (click)="logout()">Sign out</button>
@@ -19,14 +35,48 @@
       }
     </div>
   </div>
+
+  @if (auth.isLoggedIn()) {
+    <div class="switcher">
+      <div class="switcher-inner" role="navigation" aria-label="Pools">
+        <a
+          routerLink="/picks"
+          [class.active]="section() === 'sunday'"
+          [attr.aria-current]="section() === 'sunday' ? 'page' : null"
+        >
+          Sunday Pool
+        </a>
+        <a
+          routerLink="/playoffs/bracket"
+          [class.active]="section() === 'playoffs'"
+          [attr.aria-current]="section() === 'playoffs' ? 'page' : null"
+        >
+          Playoff Bracket
+        </a>
+      </div>
+    </div>
+  }
 </nav>
 
-@if (auth.isLoggedIn() && pool.week(); as week) {
-  <app-lock-clock [week]="week" />
-}
-
-@if (auth.isLoggedIn()) {
-  <app-scoreboard-banner />
+@if (section() === 'sunday') {
+  @if (auth.isLoggedIn() && pool.week(); as week) {
+    <app-lock-clock [week]="week" />
+  }
+  @if (auth.isLoggedIn()) {
+    <app-scoreboard-banner />
+  }
+} @else if (auth.isLoggedIn()) {
+  @if (playoffCountdown(); as c) {
+    <div class="playoff-bar">
+      <div class="playoff-bar-inner">
+        <span class="pb-title">NFL Playoffs</span>
+        <span class="dot" aria-hidden="true">•</span>
+        <span>Bracket picks lock in <strong class="mono">{{ c }}</strong></span>
+        <a class="cta" routerLink="/playoffs/bracket">Fill out my bracket</a>
+      </div>
+    </div>
+  }
+  <app-playoff-scoreboard />
 }
 
 <router-outlet />
