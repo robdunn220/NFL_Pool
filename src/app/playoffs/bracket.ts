@@ -4,14 +4,16 @@
  * Teams are identified by conference and seed: "AFC-1" … "AFC-7", "NFC-1" … "NFC-7". The 1 seed in
  * each conference has a bye.
  *
- * The NFL RESEEDS after the Wild Card round, which is what makes this different from a fixed
- * bracket: the 1 seed hosts the lowest seed left in its conference, and the other two survivors
- * play each other. So who meets whom in the Divisional round depends on the Wild Card winners —
- * in your bracket, on your Wild Card picks; in reality, on the actual results.
+ * The NFL RESEEDS after the Wild Card round: the 1 seed hosts the lowest seed left in its
+ * conference, and the other two survivors play each other. So the pool is picked in two stages:
  *
- * Because of that, scoring is by TEAM, not by bracket slot: a pick is "Bills win in the Divisional
- * round", and it scores if the Bills win their Divisional game, whoever that turns out to be
- * against.
+ *  1. Wild Card — the six Wild Card games, locked at the first Wild Card kickoff.
+ *  2. The bracket — Divisional through Super Bowl, a fresh start on the REAL Divisional matchups.
+ *     It opens once every Wild Card game is final and locks at the first Divisional kickoff.
+ *
+ * A player's picks are one Winners map holding both stages; the stage-2 picks always sit on top of
+ * the actual Wild Card results (see laterBracket), never on that player's Wild Card picks. From
+ * the Divisional round on the bracket is fixed, so every pick scores by game.
  */
 
 export type Conference = 'AFC' | 'NFC';
@@ -77,6 +79,16 @@ export const GAMES: GameDef[] = [
 ];
 
 export const GAME_IDS = GAMES.map((g) => g.id);
+/** Stage 1: the six Wild Card games. */
+export const WILD_CARD_IDS = GAMES.filter((g) => g.round === 1).map((g) => g.id);
+/** Stage 2: Divisional through Super Bowl. */
+export const BRACKET_IDS = GAMES.filter((g) => g.round > 1).map((g) => g.id);
+
+export type Stage = 'wildCard' | 'bracket';
+
+export function stageOf(gameId: string): Stage {
+  return GAME_BY_ID.get(gameId)?.round === 1 ? 'wildCard' : 'bracket';
+}
 const GAME_BY_ID = new Map(GAMES.map((g) => [g.id, g]));
 
 export function gameDef(id: string): GameDef | undefined {
@@ -205,75 +217,80 @@ export function eliminatedTeams(results: Winners): Set<TeamId> {
   return out;
 }
 
-/** The teams picked (or that actually won) in each round. */
-function winnersByRound(winners: Winners): Map<number, Set<TeamId>> {
-  const out = new Map<number, Set<TeamId>>(ROUNDS.map((r) => [r.round, new Set()]));
-  for (const g of GAMES) {
-    const t = winners[g.id];
-    if (t != null) out.get(g.round)!.add(t);
-  }
-  return out;
+/** True once every Wild Card game has a result — the moment stage 2 can be picked. */
+export function wildCardDone(results: Winners): boolean {
+  return WILD_CARD_IDS.every((id) => results[id] != null);
 }
 
-function pointsFor(picks: Winners, results: Winners): { points: number; correct: number } {
-  const picked = winnersByRound(picks);
-  const actual = winnersByRound(results);
-  let points = 0;
-  let correct = 0;
-  for (const r of ROUNDS) {
-    for (const t of picked.get(r.round)!) {
-      if (actual.get(r.round)!.has(t)) {
-        points += r.points;
-        correct++;
-      }
-    }
-  }
-  return { points, correct };
+/**
+ * A player's stage-2 bracket as it plays out: the actual Wild Card results, then their picks from
+ * the Divisional round on. Pruned, so a pick that no longer fits is dropped. Holds the real Wild
+ * Card winners under the Wild Card keys — use the player's own picks for those games.
+ */
+export function laterBracket(picks: Winners, results: Winners): Winners {
+  const out: Winners = {};
+  for (const id of WILD_CARD_IDS) if (results[id] != null) out[id] = results[id]!;
+  for (const id of BRACKET_IDS) if (picks[id] != null) out[id] = picks[id]!;
+  return prune(out);
+}
+
+/** A player's pick for one game: the Wild Card pick as made, a later pick on the real matchups. */
+export function pickFor(gameId: string, picks: Winners, results: Winners): TeamId | null {
+  if (stageOf(gameId) === 'wildCard') return picks[gameId] ?? null;
+  return laterBracket(picks, results)[gameId] ?? null;
+}
+
+/** Every pick a player has in play: Wild Card picks as made, stage 2 on the real matchups. */
+export function playedPicks(picks: Winners, results: Winners): Winners {
+  const later = laterBracket(picks, results);
+  const out: Winners = {};
+  for (const id of WILD_CARD_IDS) if (picks[id] != null) out[id] = picks[id]!;
+  for (const id of BRACKET_IDS) if (later[id] != null) out[id] = later[id]!;
+  return out;
 }
 
 export interface Score {
   points: number;
-  /** The most this bracket can still finish with. */
+  /** The most this player can still finish with. */
   maxPoints: number;
-  /** Teams correctly advanced (one per round won). */
+  /** Correct picks. */
   correct: number;
 }
 
 /**
- * points: round points for every picked team that won that round.
+ * points: round points for every pick that matches the result.
  *
- * maxPoints is exact: it plays out every way the undecided games can still go (at most 2^13) and
- * keeps the best. Counting picks one by one would overstate it after a Wild Card upset, when two
- * teams you have both winning the Divisional round end up playing each other.
+ * maxPoints adds every undecided game whose picked team is still alive — exact, since each stage
+ * is a fixed bracket — plus games not picked yet whose stage is still open.
  */
-export function score(picks: Winners, results: Winners): Score {
-  const { points, correct } = pointsFor(picks, results);
-  return { points, correct, maxPoints: bestCase(picks, results) };
-}
-
-function bestCase(picks: Winners, results: Winners): number {
-  const outcome: Winners = {};
-  let best = 0;
-  const walk = (i: number): void => {
-    if (i === GAMES.length) {
-      best = Math.max(best, pointsFor(picks, outcome).points);
-      return;
+export function score(
+  picks: Winners,
+  results: Winners,
+  open: { wildCard: boolean; bracket: boolean } = { wildCard: false, bracket: false },
+): Score {
+  const later = laterBracket(picks, results);
+  const eliminated = eliminatedTeams(results);
+  let points = 0;
+  let possible = 0;
+  let correct = 0;
+  for (const g of GAMES) {
+    const pts = roundPoints(g.round);
+    const pick = g.round === 1 ? (picks[g.id] ?? null) : (later[g.id] ?? null);
+    const actual = results[g.id] ?? null;
+    if (pick != null) {
+      if (actual != null) {
+        if (actual === pick) {
+          points += pts;
+          correct++;
+        }
+      } else if (!eliminated.has(pick)) {
+        possible += pts;
+      }
+    } else if (actual == null && (g.round === 1 ? open.wildCard : open.bracket)) {
+      possible += pts;
     }
-    const id = GAMES[i]!.id;
-    const actual = results[id];
-    // A recorded result that no longer fits (shouldn't happen) is treated as undecided.
-    const options =
-      actual != null && participants(id, outcome).includes(actual)
-        ? [actual]
-        : participants(id, outcome).filter((t): t is TeamId => t != null);
-    for (const t of options) {
-      outcome[id] = t;
-      walk(i + 1);
-    }
-    delete outcome[id];
-  };
-  walk(0);
-  return best;
+  }
+  return { points, maxPoints: points + possible, correct };
 }
 
 export const MAX_TOTAL_POINTS = GAMES.reduce((sum, g) => sum + roundPoints(g.round), 0);
@@ -302,4 +319,21 @@ export function nextLockAt(
   const computed = lockAtMillis(games, nowMs);
   if (current != null && current <= nowMs) return computed == null ? current : Math.min(current, computed);
   return computed;
+}
+
+/**
+ * Both stage locks after a change: Wild Card picks lock at the first Wild Card kickoff, the
+ * bracket at the first Divisional kickoff (or now, once a result in that stage is in). Mirrored in
+ * functions/src/playoffs.ts.
+ */
+export function nextLocks(
+  current: { lockAt?: number | null; divLockAt?: number | null },
+  games: Record<string, { kickoff: number | null; winner: TeamId | null }>,
+  nowMs: number,
+): { lockAt: number | null; divLockAt: number | null } {
+  const pick = (ids: string[]) => ids.map((id) => games[id] ?? { kickoff: null, winner: null });
+  return {
+    lockAt: nextLockAt(current.lockAt, pick(WILD_CARD_IDS), nowMs),
+    divLockAt: nextLockAt(current.divLockAt, pick(BRACKET_IDS), nowMs),
+  };
 }

@@ -6,8 +6,12 @@ import {
   SUPER_BOWL_ID,
   bracketSlots,
   eliminatedTeams,
+  laterBracket,
   participants,
+  stageOf,
+  wildCardDone,
   type Conference,
+  type Stage,
   type TeamId,
   type Winners,
 } from './bracket';
@@ -35,8 +39,8 @@ interface SideView {
    */
   replaced: string | null;
   replacedPicked: boolean;
-  /** The real team took this slot, so it can't be picked from here. */
-  incoming: boolean;
+  /** Can be picked: its stage is open, and it's the team your bracket has here. */
+  editable: boolean;
 }
 
 interface GameCard {
@@ -72,12 +76,16 @@ interface GameCard {
     </nav>
 
     <div class="bracket" #scroller (scroll)="onScroll(scroller)">
-      @for (col of columns(); track col.round) {
-        <section class="round" [attr.aria-label]="col.name">
+      @for (col of columns(); track col.round; let i = $index) {
+        <section class="round" [class.closed]="col.closed" [style.grid-column]="i + 1" [attr.aria-label]="col.name">
           <h2>
             {{ col.name }}
-            <small>{{ col.points }} pt{{ col.points === 1 ? '' : 's' }} per correct team</small>
+            <small>{{ col.points }} pt{{ col.points === 1 ? '' : 's' }} per correct pick</small>
           </h2>
+          @if (col.closed) {
+            <!-- Phones only: one round per screen, so each closed round says so itself. -->
+            <p class="closed-note">Opens after the Wild Card round</p>
+          }
           <div class="confs">
           @for (group of col.groups; track group.conf) {
             <div class="conf" [attr.data-conf]="group.conf">
@@ -103,7 +111,7 @@ interface GameCard {
                       [class.wrong]="s.wrong"
                       [class.lost-pick]="s.replacedPicked"
                       [class.tbd]="s.team === null"
-                      [disabled]="!editable() || s.team === null || s.incoming"
+                      [disabled]="!s.editable"
                       [attr.aria-pressed]="s.picked"
                       (click)="s.team !== null && pick.emit({ gameId: g.id, team: s.team })"
                     >
@@ -134,6 +142,15 @@ interface GameCard {
           </div>
         </section>
       }
+      @if (laterClosed()) {
+        <!-- Wide screens: one panel over the three rounds still to come. -->
+        <div class="closed-panel">
+          <div class="closed-message">
+            <strong>Opens after the Wild Card round</strong>
+            <span>Once all six Wild Card games are final, you'll pick the Divisional round through the Super Bowl, on the real matchups.</span>
+          </div>
+        </div>
+      }
     </div>
   `,
   styleUrl: './bracket-view.css',
@@ -141,7 +158,8 @@ interface GameCard {
 export class PlayoffBracketView {
   readonly playoff = input.required<PlayoffDoc>();
   readonly picks = input.required<Winners>();
-  readonly editable = input(false);
+  /** The stage whose games can be picked here, if any. */
+  readonly editableStage = input<Stage | null>(null);
   readonly pick = output<{ gameId: string; team: TeamId }>();
 
   private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
@@ -150,25 +168,32 @@ export class PlayoffBracketView {
   protected readonly superBowlId = SUPER_BOWL_ID;
 
   private readonly results = computed(() => resultsOf(this.playoff()));
+  /** Stage 2 can't be picked until every Wild Card game is final. */
+  protected readonly laterClosed = computed(() => !wildCardDone(this.results()));
 
   protected readonly columns = computed(() => {
     const doc = this.playoff();
     const picks = this.picks();
     const results = this.results();
     const eliminated = eliminatedTeams(results);
+    const editable = this.editableStage();
+    // Stage 1 is your Wild Card picks; stage 2 is built on the real Wild Card results.
+    const later = laterBracket(picks, results);
+    const bracketOf = (id: string): Winners => (stageOf(id) === 'wildCard' ? picks : later);
 
     const card = (id: string): GameCard => {
       const def = GAMES.find((g) => g.id === id)!;
-      const pick = picks[id] ?? null;
-      const mine = participants(id, picks);
+      const own = bracketOf(id);
+      const pick = own[id] ?? null;
+      const mine = participants(id, own);
+      const canPick = editable === stageOf(id);
       // The real teams take over their slots as results come in; your own picks stay visible.
-      const sides = bracketSlots(id, picks, results).map(({ team, replaced }, i): SideView => {
+      const sides = bracketSlots(id, own, results).map(({ team, replaced }, i): SideView => {
         const picked = team != null && team === pick;
-        // Scored by team: a pick is right when that team won a game in this round, whoever it
-        // turned out to be against. It's wrong once that team is out — lost in this round, or in
-        // an earlier one, so every later pick of a team that's been knocked out shows wrong too.
-        const correct = picked && wonRound(results, def.round, team!);
-        const wrong = picked && !correct && (lostRound(results, def.round, team!) || eliminated.has(team!));
+        // Right when the pick wins this game. Wrong once it loses this game or is already out, so
+        // every later pick of a knocked-out team shows wrong right away.
+        const correct = picked && results[id] === team;
+        const wrong = picked && !correct && (results[id] != null || eliminated.has(team!));
         return {
           team,
           seed: team == null || def.round === 4 ? null : Number(team.slice(4)),
@@ -180,7 +205,7 @@ export class PlayoffBracketView {
           wrong,
           replaced: replaced != null && replaced === pick ? shortName(doc, replaced) : null,
           replacedPicked: replaced != null && replaced === pick,
-          incoming: team !== mine[i],
+          editable: canPick && team != null && team === mine[i],
         };
       });
       return {
@@ -205,7 +230,8 @@ export class PlayoffBracketView {
         ...r,
         groups,
         total: ids.length,
-        picked: ids.filter((id) => picks[id] != null).length,
+        picked: ids.filter((id) => bracketOf(id)[id] != null).length,
+        closed: r.round > 1 && !wildCardDone(results),
       };
     });
   });
@@ -220,22 +246,6 @@ export class PlayoffBracketView {
     const el = this.scroller()?.nativeElement;
     el?.scrollTo({ left: i * el.clientWidth, behavior: 'smooth' });
   }
-}
-
-/** True when `team` actually won a game in `round`. */
-function wonRound(results: Winners, round: number, team: TeamId): boolean {
-  return GAMES.some((g) => g.round === round && results[g.id] === team);
-}
-
-/** True when `team` actually played in `round` and lost. */
-function lostRound(results: Winners, round: number, team: TeamId): boolean {
-  return GAMES.some(
-    (g) =>
-      g.round === round &&
-      results[g.id] != null &&
-      results[g.id] !== team &&
-      participants(g.id, results).includes(team),
-  );
 }
 
 /** "Final: Bills over Chiefs" once a game is decided. */

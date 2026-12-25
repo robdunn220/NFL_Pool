@@ -51,7 +51,10 @@ export interface PlayoffDoc {
   season: number;
   teams: Record<string, string>;
   games: Record<string, StoredGame>;
+  /** Wild Card picks lock: the first Wild Card kickoff. */
   lockAt: number | null;
+  /** The Divisional-on bracket locks: the first Divisional kickoff. */
+  divLockAt?: number | null;
   lastSync?: { at: number; ok: boolean; message: string };
 }
 
@@ -301,7 +304,7 @@ export function planSync({ doc, seeds, rounds, forceSeeds, now }: SyncInput): Sy
     }
   }
 
-  next.lockAt = nextLockAt(doc.lockAt, Object.values(next.games), now);
+  Object.assign(next, nextLocks(doc, next.games, now));
 
   return { doc: next, changed: canonical(next) !== canonical(doc), report };
 }
@@ -320,6 +323,25 @@ export function nextLockAt(
   return computed;
 }
 
+/**
+ * Both stage locks: Wild Card picks at the first Wild Card kickoff, the Divisional-on bracket at
+ * the first Divisional kickoff (or now, once a result in that stage is in). Mirrors nextLocks in
+ * src/app/playoffs/bracket.ts.
+ */
+export function nextLocks(
+  current: { lockAt?: number | null; divLockAt?: number | null },
+  games: Record<string, { kickoff: number | null; winner: string | null }>,
+  now: number,
+): { lockAt: number | null; divLockAt: number | null } {
+  const of = (round: (id: string) => boolean) =>
+    GAME_IDS.filter(round).map((id) => games[id] ?? { kickoff: null, winner: null });
+  const isWildCard = (id: string) => id.includes('-WC-');
+  return {
+    lockAt: nextLockAt(current.lockAt, of(isWildCard), now),
+    divLockAt: nextLockAt(current.divLockAt, of((id) => !isWildCard(id)), now),
+  };
+}
+
 /** A key-order-independent fingerprint of what the sync writes, to skip no-op writes. */
 function canonical(d: PlayoffDoc): string {
   const teams = Object.keys(d.teams ?? {})
@@ -329,5 +351,5 @@ function canonical(d: PlayoffDoc): string {
     const g = d.games?.[id];
     return [id, g?.kickoff ?? null, g?.winner ?? null, !!g?.manual, g?.espnId ?? null];
   });
-  return JSON.stringify([teams, games, d.lockAt ?? null]);
+  return JSON.stringify([teams, games, d.lockAt ?? null, d.divLockAt ?? null]);
 }

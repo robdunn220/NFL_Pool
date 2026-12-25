@@ -165,35 +165,42 @@ gated by the `adminEmails` list in `config/app`, both in the UI and in the Fires
 
 ## Playoff bracket
 
-A second pool on the same site, under `/playoffs`: fill out a bracket for the 14-team NFL
-playoffs before the first Wild Card kickoff. It shares accounts with the Sunday pool but has its own
-menu, colors (charcoal and gold), and data; a switcher under the nav moves between the two.
+A second pool on the same site, under `/playoffs`, picked in two stages. It shares accounts with
+the Sunday pool but has its own menu, colors (charcoal and gold), and data; a switcher under the
+nav moves between the two.
+
+1. **Wild Card** — pick the six Wild Card games before the first Wild Card kickoff. 1 point each.
+2. **The bracket** — once every Wild Card game is final, everyone fills out a fresh bracket from
+   the real Divisional matchups to the Super Bowl, one shot, before the first Divisional kickoff.
+   Divisional 2, Conference 4, Super Bowl 8 per correct pick.
+
+Splitting it this way sidesteps reseeding (the 1 seed hosts the lowest seed left, so a missed Wild
+Card pick would scramble every later matchup): stage 2 always starts from what really happened.
+Perfect run: 30.
 
 | Path | Contents |
 | --- | --- |
-| `playoffs/{season}` | `{ season, teams: { 'AFC-1': name, … }, games: { id: { kickoff, winner } }, lockAt }` |
-| `playoffs/{season}/brackets/{uid}` | `{ uid, displayName, picks: { gameId: 'AFC-3' }, updatedAt }` |
+| `playoffs/{season}` | `{ season, teams: { 'AFC-1': name, … }, games: { id: { kickoff, winner } }, lockAt, divLockAt }` |
+| `playoffs/{season}/brackets/{uid}` | stage 1: `{ uid, displayName, picks: { 'AFC-WC-1': 'AFC-2', … }, updatedAt }` |
+| `playoffs/{season}/divisional/{uid}` | stage 2: same shape, Divisional/Conference/Super Bowl games |
 
-`{season}` is `config/app.season`, the same number the Sunday pool runs on.
+`{season}` is `config/app.season`, the same number the Sunday pool runs on. `lockAt` is the first
+Wild Card kickoff, `divLockAt` the first Divisional kickoff (either moves to "now" if a result in
+that stage goes in first), and a lock that has passed never moves later.
 
-- **Reseeding.** After the Wild Card round the 1 seed hosts the lowest seed left and the other two
-  survivors meet, so Divisional matchups follow the Wild Card winners: in your bracket, your picks;
-  in reality, the results. See `src/app/playoffs/bracket.ts` and its tests.
-- **Scoring is by team:** Wild Card 1, Divisional 2, Conference 4, Super Bowl 8 for every team you
-  correctly advance (perfect bracket: 30). A Divisional pick counts if that team wins its
-  Divisional game, even if reseeding gave it a different opponent than in your bracket. Max
-  possible is exact: it plays out every way the remaining games can go.
-- **Hidden until lock.** Unlike the Sunday cards, brackets are private until the first kickoff,
-  enforced in `firestore.rules`. Admins can see them early (Admin → Brackets, and *Preview
-  leaderboard*).
+- **Logic** lives in `src/app/playoffs/bracket.ts` (+ spec): reseeding, `laterBracket` (stage-2
+  picks on top of the real Wild Card results), scoring, and the two locks. Max possible is exact.
+- **Hidden until lock.** Each stage's picks are private until that stage locks, enforced in
+  `firestore.rules`; stage 2 can only be written once all six Wild Card winners are in. Admins can
+  see everything early (Admin → Brackets, and *Preview leaderboard*).
 - **Admin** (`/playoffs/admin`): create the season's bracket; everything else can come from ESPN,
-  and any of it can be set by hand. Picks lock at the earliest kickoff (or as soon as a result goes
-  in), and a lock that has passed never moves later.
+  and any of it can be set by hand (a winner saves as soon as it's picked). *Reset test data*
+  clears results and kickoffs and reopens picks, optionally clearing seeds and everyone's picks.
 - **ESPN sync** (`functions/src/playoffs.ts`). `syncPlayoffsScheduled` runs every 10 minutes from
   noon to 2am Eastern in January and February:
   - **Seeds** come from ESPN's standings (`playoffSeed`), but are only written once ESPN's Wild Card
     schedule confirms them (2v7, 3v6, 4v5 in both conferences), only if the bracket has no seeds
-    yet, and never after picks lock. *Import seeds from ESPN* on the Admin page loads them right
+    yet, and never after Wild Card picks lock. *Import seeds from ESPN* on the Admin page loads them right
     away, projections included.
   - **Kickoffs and winners** come from the postseason scoreboard (`seasontype=3`, weeks 1/2/3/5).
     Games are placed on the bracket by seed: Wild Card by seed pair, the Divisional game with the

@@ -2,7 +2,18 @@ import { Component, DestroyRef, computed, effect, inject, signal, untracked } fr
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Unsubscribe } from 'firebase/firestore';
-import { CONFERENCES, GAMES, ROUNDS, SEEDS_PER_CONF, TEAM_IDS, participants, score } from '../bracket';
+import {
+  BRACKET_IDS,
+  CONFERENCES,
+  GAMES,
+  ROUNDS,
+  SEEDS_PER_CONF,
+  TEAM_IDS,
+  WILD_CARD_IDS,
+  laterBracket,
+  participants,
+  score,
+} from '../bracket';
 import { PlayoffBracketView } from '../bracket-view';
 import {
   NFL_TEAM_NAMES,
@@ -53,10 +64,15 @@ function message(e: unknown): string {
           <p class="muted small">
             Season {{ svc.season() ?? '—' }}.
             @if (svc.lockAt(); as lockAt) {
-              Picks {{ svc.isLocked() ? 'locked' : 'lock' }} at {{ formatKickoff(lockAt) }} (the
-              earliest kickoff below).
+              Wild Card picks {{ svc.isLocked() ? 'locked' : 'lock' }} at {{ formatKickoff(lockAt) }}.
             } @else {
-              Picks lock at the earliest kickoff you enter below.
+              Wild Card picks lock at the first Wild Card kickoff you enter below.
+            }
+            @if (svc.divLockAt(); as d) {
+              The bracket {{ svc.isBracketLocked() ? 'locked' : 'locks' }} at {{ formatKickoff(d) }}.
+            } @else {
+              The bracket (Divisional on) opens once every Wild Card game is final and locks at the
+              first Divisional kickoff.
             }
           </p>
         </div>
@@ -202,8 +218,9 @@ function message(e: unknown): string {
             A winner saves as soon as you pick it; a kickoff saves with its Save button. Kickoffs are
             in your time zone. Winners can only be entered once both teams are known — Divisional
             matchups appear after every Wild Card game in that conference is in. Tick
-            <em>Manual</em> on a game you fix by hand so the sync doesn't change it back. Entering
-            any winner locks picks.
+            <em>Manual</em> on a game you fix by hand so the sync doesn't change it back. Entering a
+            Wild Card winner locks Wild Card picks; once all six are in, players pick the rest of
+            the bracket until the first Divisional kickoff (or the first Divisional winner you enter).
           </p>
           <div class="table-wrap">
             <table class="games">
@@ -277,7 +294,7 @@ function message(e: unknown): string {
         <section class="card reset-card">
           <h2>Reset test data</h2>
           <p class="muted small">
-            Clears every kickoff and winner, unticks Manual, and reopens picks. Use it after testing,
+            Clears every kickoff and winner, unticks Manual, and reopens Wild Card picks. Use it after testing,
             before players start picking. Don't use it once the real playoffs have started.
           </p>
           <label class="check-row">
@@ -345,8 +362,15 @@ export class PlayoffAdminComponent {
 
   protected readonly rankedBrackets = computed(() => {
     const results = resultsOf(this.svc.playoff());
+    const open = { wildCard: !this.svc.isLocked(), bracket: !this.svc.isBracketLocked() };
     return (this.brackets() ?? [])
-      .map((b) => ({ ...b, ...score(b.picks, results), picksMade: Object.keys(b.picks).length }))
+      .map((b) => {
+        const later = laterBracket(b.picks, results);
+        const picksMade =
+          WILD_CARD_IDS.filter((id) => b.picks[id] != null).length +
+          BRACKET_IDS.filter((id) => later[id] != null).length;
+        return { ...b, ...score(b.picks, results, open), picksMade };
+      })
       .sort((a, b) => b.points - a.points || a.displayName.localeCompare(b.displayName));
   });
   protected readonly selected = computed(() => {

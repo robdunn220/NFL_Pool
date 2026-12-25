@@ -8,6 +8,7 @@ import {
   gameIdFor,
   lockAtMillis,
   nextLockAt,
+  nextLocks,
   parsePostseason,
   parseStandings,
   planSync,
@@ -191,6 +192,19 @@ describe('placing ESPN games on the bracket', () => {
     ];
     expect(lockAtMillis(games, 100)).toBe(app.lockAtMillis(games, 100));
     expect(lockAtMillis(games, 4000)).toBe(app.lockAtMillis(games, 4000));
+  });
+
+  it("computes both stage locks the way the app does", () => {
+    const games = Object.fromEntries(
+      GAME_IDS.map((id, i) => [id, { kickoff: 10_000 - i * 100, winner: id === 'AFC-WC-2' ? 'AFC-3' : null }]),
+    );
+    for (const current of [{}, { lockAt: 50, divLockAt: null }, { lockAt: 9000, divLockAt: 20_000 }]) {
+      for (const now of [100, 9500]) {
+        expect(nextLocks(current, games, now)).toEqual(app.nextLocks(current, games, now));
+      }
+    }
+    // A Wild Card result locks the Wild Card picks now, but not the bracket.
+    expect(nextLocks({}, games, 100)).toEqual({ lockAt: 100, divLockAt: 10_000 - 12 * 100 });
   });
 
   it('confirms seeds against the Wild Card schedule', () => {

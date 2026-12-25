@@ -65,10 +65,14 @@ service cloud.firestore {
 
     // ---------------------------------------------------------------------------------------
     // Playoff bracket — a separate pool from the weekly one above.
-    //  - playoffs/{pid}              teams, kickoffs, results, lockAt (epoch ms). Admins write.
-    //  - playoffs/{pid}/brackets/{uid}  one bracket per player, writable until lockAt.
-    //    Unlike the Sunday pool, brackets stay hidden until lock so nobody can copy one —
-    //    except from admins, who can read them any time.
+    //  - playoffs/{pid}                 teams, kickoffs, results, lockAt and divLockAt (epoch
+    //                                     ms). Admins write.
+    //  - playoffs/{pid}/brackets/{uid}    stage 1: a player's Wild Card picks, writable until
+    //                                     lockAt (the first Wild Card kickoff).
+    //  - playoffs/{pid}/divisional/{uid}  stage 2: their Divisional-to-Super Bowl picks, writable
+    //                                     once every Wild Card game is final, until divLockAt.
+    //    Unlike the Sunday pool, each stage's picks stay hidden until that stage locks so nobody
+    //    can copy them — except from admins, who can read them any time.
     // ---------------------------------------------------------------------------------------
 
     function playoffPath(pid) {
@@ -85,18 +89,46 @@ service cloud.firestore {
         || (picks[gameId] is string && picks[gameId].matches('(AFC|NFC)-[1-7]'));
     }
 
-    function validPlayoffPicks(picks) {
+    function bracketLocked(pid) {
+      let divLockAt = get(playoffPath(pid)).data.get('divLockAt', null);
+      return divLockAt != null && request.time.toMillis() >= divLockAt;
+    }
+
+    function wcWinner(games, gameId) {
+      return games.get(gameId, {}).get('winner', null) != null;
+    }
+
+    // Every Wild Card game is final, so the real Divisional matchups are known.
+    function wildCardDone(pid) {
+      let games = get(playoffPath(pid)).data.get('games', {});
+      return wcWinner(games, 'AFC-WC-1') && wcWinner(games, 'AFC-WC-2') && wcWinner(games, 'AFC-WC-3')
+        && wcWinner(games, 'NFC-WC-1') && wcWinner(games, 'NFC-WC-2') && wcWinner(games, 'NFC-WC-3');
+    }
+
+    function validWildCardPicks(picks) {
       return picks is map
-        && picks.keys().hasOnly([
-          'AFC-WC-1', 'AFC-WC-2', 'AFC-WC-3', 'NFC-WC-1', 'NFC-WC-2', 'NFC-WC-3',
-          'AFC-DIV-1', 'AFC-DIV-2', 'NFC-DIV-1', 'NFC-DIV-2', 'AFC-CONF', 'NFC-CONF', 'SB'])
+        && picks.keys().hasOnly(['AFC-WC-1', 'AFC-WC-2', 'AFC-WC-3', 'NFC-WC-1', 'NFC-WC-2', 'NFC-WC-3'])
         && validPlayoffPick(picks, 'AFC-WC-1') && validPlayoffPick(picks, 'AFC-WC-2')
         && validPlayoffPick(picks, 'AFC-WC-3') && validPlayoffPick(picks, 'NFC-WC-1')
-        && validPlayoffPick(picks, 'NFC-WC-2') && validPlayoffPick(picks, 'NFC-WC-3')
+        && validPlayoffPick(picks, 'NFC-WC-2') && validPlayoffPick(picks, 'NFC-WC-3');
+    }
+
+    function validBracketPicks(picks) {
+      return picks is map
+        && picks.keys().hasOnly(['AFC-DIV-1', 'AFC-DIV-2', 'NFC-DIV-1', 'NFC-DIV-2', 'AFC-CONF', 'NFC-CONF', 'SB'])
         && validPlayoffPick(picks, 'AFC-DIV-1') && validPlayoffPick(picks, 'AFC-DIV-2')
         && validPlayoffPick(picks, 'NFC-DIV-1') && validPlayoffPick(picks, 'NFC-DIV-2')
         && validPlayoffPick(picks, 'AFC-CONF') && validPlayoffPick(picks, 'NFC-CONF')
         && validPlayoffPick(picks, 'SB');
+    }
+
+    function validPicksDoc(uid) {
+      return request.resource.data.keys().hasOnly(['uid', 'displayName', 'picks', 'updatedAt'])
+        && request.resource.data.uid == uid
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0
+        && request.resource.data.displayName.size() <= 40
+        && request.resource.data.updatedAt == request.time;
     }
 
     match /playoffs/{pid} {
@@ -110,13 +142,23 @@ service cloud.firestore {
           && request.auth.uid == uid
           && exists(playoffPath(pid))
           && !playoffLocked(pid)
-          && request.resource.data.keys().hasOnly(['uid', 'displayName', 'picks', 'updatedAt'])
-          && request.resource.data.uid == uid
-          && request.resource.data.displayName is string
-          && request.resource.data.displayName.size() > 0
-          && request.resource.data.displayName.size() <= 40
-          && request.resource.data.updatedAt == request.time
-          && validPlayoffPicks(request.resource.data.picks);
+          && validPicksDoc(uid)
+          && validWildCardPicks(request.resource.data.picks);
+
+        allow delete: if isAdmin();
+      }
+
+      match /divisional/{uid} {
+        allow read: if isSignedIn() && (request.auth.uid == uid || bracketLocked(pid) || isAdmin());
+
+        allow create, update: if isSignedIn()
+          && request.auth.uid == uid
+          && exists(playoffPath(pid))
+          && playoffLocked(pid)
+          && wildCardDone(pid)
+          && !bracketLocked(pid)
+          && validPicksDoc(uid)
+          && validBracketPicks(request.resource.data.picks);
 
         allow delete: if isAdmin();
       }

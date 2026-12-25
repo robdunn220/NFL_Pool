@@ -1,7 +1,18 @@
 import { Component, DestroyRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Unsubscribe } from 'firebase/firestore';
 import { AuthService } from '../../services/auth.service';
-import { GAMES, MAX_TOTAL_POINTS, ROUNDS, SUPER_BOWL_ID, eliminatedTeams, score, type TeamId } from '../bracket';
+import {
+  BRACKET_IDS,
+  GAMES,
+  MAX_TOTAL_POINTS,
+  ROUNDS,
+  SUPER_BOWL_ID,
+  WILD_CARD_IDS,
+  eliminatedTeams,
+  laterBracket,
+  score,
+  type TeamId,
+} from '../bracket';
 import { formatCountdown, formatKickoff, logoUrl, resultsOf, teamName, type PlayoffBracket } from '../playoff.model';
 import { PlayoffService } from '../playoff.service';
 
@@ -27,7 +38,12 @@ interface Row {
       <div class="page-head">
         <div>
           <h1>Playoff Leaderboard</h1>
-          <p class="muted small">Scoring: {{ scoring }} per correct team. Perfect bracket: {{ maxTotal }}.</p>
+          <p class="muted small">
+            Scoring: {{ scoring }} per correct pick. Perfect run: {{ maxTotal }}.
+            @if (!bracketShown()) {
+              Divisional-on picks are revealed at the first Divisional kickoff.
+            }
+          </p>
         </div>
       </div>
 
@@ -88,12 +104,12 @@ interface Row {
                     <td class="num strong">{{ r.points }}</td>
                     <td class="num">{{ r.maxPoints }}</td>
                     <td class="num">{{ r.correct }}</td>
-                    <td [class.busted]="isOut(r.champion)">
+                    <td [class.busted]="isOut(r.champion)" [class.muted]="!bracketShown()">
                       <span class="champ">
                         @if (logo(r.champion); as src) {
                           <img [src]="src" alt="" width="20" height="20" />
                         }
-                        {{ champName(r.champion) }}
+                        {{ bracketShown() ? champName(r.champion) : 'Hidden for now' }}
                       </span>
                     </td>
                   </tr>
@@ -129,6 +145,8 @@ export class PlayoffLeaderboardComponent {
     () => this.preview() != null && this.auth.isAdmin() && !this.svc.isLocked(),
   );
   protected readonly open = computed(() => this.svc.isLocked() || this.previewing());
+  /** Divisional-on picks are readable once the bracket locks; admins can read them any time. */
+  protected readonly bracketShown = computed(() => this.svc.isBracketLocked() || this.auth.isAdmin());
   protected readonly countdown = computed(() => formatCountdown(this.svc.lockAt(), this.svc.now()));
 
   private readonly results = computed(() => resultsOf(this.svc.playoff()));
@@ -138,15 +156,21 @@ export class PlayoffLeaderboardComponent {
     const brackets = this.brackets();
     if (!brackets) return null;
     const results = this.results();
+    const bracketOpen = !this.svc.isBracketLocked();
     const rows = brackets
-      .map((b) => ({
-        uid: b.uid,
-        displayName: b.displayName,
-        ...score(b.picks, results),
-        picksMade: Object.keys(b.picks).length,
-        champion: b.picks[SUPER_BOWL_ID] ?? null,
-        rank: 0,
-      }))
+      .map((b) => {
+        const later = laterBracket(b.picks, results);
+        return {
+          uid: b.uid,
+          displayName: b.displayName,
+          ...score(b.picks, results, { wildCard: false, bracket: bracketOpen }),
+          picksMade:
+            WILD_CARD_IDS.filter((id) => b.picks[id] != null).length +
+            BRACKET_IDS.filter((id) => later[id] != null).length,
+          champion: later[SUPER_BOWL_ID] ?? null,
+          rank: 0,
+        };
+      })
       .filter((r) => r.picksMade > 0)
       .sort(
         (a, b) =>
@@ -163,14 +187,23 @@ export class PlayoffLeaderboardComponent {
   constructor() {
     const destroyRef = inject(DestroyRef);
     let unsub: Unsubscribe | null = null;
+    let withBracket = false;
     let lastTry = 0;
 
-    // Everyone's brackets become readable at lock (or right away for an admin preview). If the
-    // listen is refused — this clock a little ahead of the server's — try again a few seconds on.
+    // Everyone's Wild Card picks become readable at the Wild Card lock (or right away for an admin
+    // preview), their Divisional-on picks at the bracket lock — listen again when that passes. If
+    // the listen is refused — this clock a little ahead of the server's — try again a few seconds on.
     effect(() => {
       const now = this.svc.now();
+      const wantBracket = this.bracketShown();
+      if (unsub && wantBracket !== withBracket) {
+        unsub();
+        unsub = null;
+        lastTry = 0;
+      }
       if (!this.open() || !this.svc.playoff() || unsub || now - lastTry < 5000) return;
       lastTry = now;
+      withBracket = wantBracket;
       unsub = untracked(() =>
         this.svc.watchAllBrackets(
           (b) => {
@@ -184,6 +217,7 @@ export class PlayoffLeaderboardComponent {
               this.error.set("Couldn't load everyone's brackets yet. Retrying…");
             }
           },
+          withBracket,
         ),
       );
     });

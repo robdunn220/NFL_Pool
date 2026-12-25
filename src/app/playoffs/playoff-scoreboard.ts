@@ -2,7 +2,8 @@ import { Component, DestroyRef, computed, effect, inject, signal, untracked } fr
 import { Unsubscribe } from 'firebase/firestore';
 import { AuthService } from '../services/auth.service';
 import { EspnService, type EspnGame } from '../services/espn.service';
-import { ROUNDS, type Winners } from './bracket';
+import { ROUNDS, playedPicks, type Winners } from './bracket';
+import { resultsOf } from './playoff.model';
 import { PlayoffService } from './playoff.service';
 import { ESPN_WEEK, currentRound, scoreRows, type ScoreRow, type ScoreTeam } from './scoreboard';
 
@@ -174,7 +175,7 @@ export class PlayoffScoreboardComponent {
   protected readonly rows = computed<ScoreRow[]>(() => {
     const t = this.target();
     const doc = this.svc.playoff();
-    return t && doc ? scoreRows(this.raw(), doc, this.myPicks(), t.round) : [];
+    return t && doc ? scoreRows(this.raw(), doc, playedPicks(this.myPicks(), resultsOf(doc)), t.round) : [];
   });
 
   private timer: ReturnType<typeof setTimeout> | null = null;

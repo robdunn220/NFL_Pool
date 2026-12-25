@@ -20,7 +20,7 @@
 
 .round {
   display: grid;
-  grid-row: span 2;
+  grid-row: 1 / span 2;
   grid-template-rows: subgrid;
   min-width: 0;
 }
@@ -38,6 +38,45 @@
   color: var(--text-muted);
   font-size: 0.75rem;
   margin-top: 0.15rem;
+}
+/* Stage 2 before the Wild Card round is over: one grayed-out panel over the rounds to come. */
+.closed-panel {
+  grid-column: 2 / -1;
+  grid-row: 1 / -1;
+  z-index: 1;
+  margin: -0.4rem -0.5rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: grayscale(1);
+  -webkit-backdrop-filter: grayscale(1);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+.closed-message {
+  position: sticky;
+  top: 40vh;
+  margin-top: 8rem;
+  max-width: 22rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  text-align: center;
+  padding: 0.9rem 1.2rem;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+.closed-message strong {
+  color: var(--text);
+  font-size: 0.95rem;
+}
+.closed-note {
+  display: none;
 }
 
 /* AFC and NFC each get half the column, and their games split it into equal rows, each game
@@ -279,6 +318,24 @@
   }
   .games {
     grid-auto-rows: auto;
+  }
+  .closed-panel {
+    display: none;
+  }
+  .closed-note {
+    display: block;
+    margin: 0 0 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-sm);
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-align: center;
+    color: var(--text-muted);
+  }
+  .round.closed .confs {
+    opacity: 0.45;
+    filter: grayscale(1);
   }
   .conf-head.spacer {
     display: none;

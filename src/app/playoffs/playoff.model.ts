@@ -21,13 +21,18 @@ export interface PlayoffDoc {
   /** Team name keyed by TeamId ("AFC-1" -> "Kansas City Chiefs"). Empty until the field is set. */
   teams: Record<string, string>;
   games: Record<string, StoredPlayoffGame>;
-  /** Picks lock at this moment (epoch ms): the first Wild Card kickoff. Null until scheduled. */
+  /** Wild Card picks lock at this moment (epoch ms): the first Wild Card kickoff. */
   lockAt: number | null;
+  /** The bracket (Divisional on) locks at this moment: the first Divisional kickoff. */
+  divLockAt?: number | null;
   /** The ESPN sync's last run (functions/src/playoffs.ts). */
   lastSync?: { at: number; ok: boolean; message: string };
 }
 
-/** One player's bracket, at playoffs/{season}/brackets/{uid}. */
+/**
+ * One player's picks, both stages in one map: Wild Card picks from playoffs/{season}/brackets/{uid}
+ * and Divisional-on picks from playoffs/{season}/divisional/{uid}.
+ */
 export interface PlayoffBracket {
   uid: string;
   displayName: string;
@@ -53,8 +58,14 @@ export function resultsOf(doc: PlayoffDoc | null): Winners {
   return prune(out);
 }
 
+/** Wild Card picks are locked. */
 export function isPlayoffLocked(doc: PlayoffDoc | null, nowMs: number): boolean {
   return doc?.lockAt != null && nowMs >= doc.lockAt;
+}
+
+/** The Divisional-on bracket is locked. */
+export function isBracketLocked(doc: PlayoffDoc | null, nowMs: number): boolean {
+  return doc?.divLockAt != null && nowMs >= doc.divLockAt;
 }
 
 /** True once all 14 seeds have a team. */

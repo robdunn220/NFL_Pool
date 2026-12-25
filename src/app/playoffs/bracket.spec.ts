@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   GAMES,
   bracketSlots,
+  laterBracket,
+  nextLocks,
+  pickFor,
+  wildCardDone,
   MAX_TOTAL_POINTS,
   eliminatedTeams,
   isConsistent,
@@ -88,46 +92,87 @@ describe('prune', () => {
   });
 });
 
+describe('laterBracket', () => {
+  it("builds stage 2 on the real Wild Card results, not the player's Wild Card picks", () => {
+    // Picked chalk in the Wild Card round, but the 7 seed won: the 1 seed really hosts the 7.
+    const results = { ...chalkWildCard, 'AFC-WC-1': 'AFC-7' };
+    const picks = { ...chalkWildCard, 'AFC-DIV-1': 'AFC-7', 'AFC-DIV-2': 'AFC-4' };
+    const later = laterBracket(picks, results);
+    expect(later['AFC-WC-1']).toBe('AFC-7');
+    expect(later['AFC-DIV-1']).toBe('AFC-7');
+    expect(later['AFC-DIV-2']).toBe('AFC-4');
+    expect(pickFor('AFC-WC-1', picks, results)).toBe('AFC-2'); // the Wild Card pick as made
+  });
+
+  it('drops a stage-2 pick that no longer fits the real matchups', () => {
+    expect(laterBracket({ 'AFC-DIV-1': 'AFC-4' }, { ...chalkWildCard, 'AFC-WC-1': 'AFC-7' })).not.toHaveProperty(
+      'AFC-DIV-1',
+    );
+  });
+
+  it('knows when every Wild Card game is final', () => {
+    expect(wildCardDone(chalkWildCard)).toBe(true);
+    expect(wildCardDone({ 'AFC-WC-1': 'AFC-2' })).toBe(false);
+  });
+});
+
 describe('score', () => {
-  it('adds up to 30 for a perfect bracket', () => {
+  it('adds up to 30 for a perfect run', () => {
     expect(MAX_TOTAL_POINTS).toBe(6 * 1 + 4 * 2 + 2 * 4 + 8);
     expect(score(chalkBracket, chalkBracket)).toEqual({ points: 30, maxPoints: 30, correct: 13 });
   });
 
-  it('starts everyone at 0 with the full 30 in reach', () => {
-    expect(score(chalkBracket, {})).toEqual({ points: 0, maxPoints: 30, correct: 0 });
+  it('counts the whole bracket as still in reach while stage 2 is open', () => {
+    expect(score(chalkWildCard, {}, { wildCard: false, bracket: true })).toEqual({ points: 0, maxPoints: 30, correct: 0 });
   });
 
-  it('scores by team, not by bracket slot', () => {
-    // You had the 3 seed beating the 2 seed; after a 7-seed upset the 3 actually plays the 4 —
-    // in the other Divisional game — and wins. Still a correct Divisional pick.
-    const picks = { ...chalkWildCard, 'AFC-DIV-2': 'AFC-3' };
-    const results = { ...chalkWildCard, 'AFC-WC-1': 'AFC-7', 'AFC-DIV-2': 'AFC-3' };
-    expect(score(picks, results).points).toBe(5 * 1 + 2);
+  it('scores the Wild Card picks game by game', () => {
+    const results = { ...chalkWildCard, 'AFC-WC-1': 'AFC-7' };
+    expect(score(chalkWildCard, results, { wildCard: false, bracket: true })).toEqual({
+      points: 5,
+      maxPoints: 5 + 24,
+      correct: 5,
+    });
   });
 
-  it("doesn't count two picks that can no longer both happen", () => {
-    // You have the 5 and the 6 both winning in the Divisional round (in your bracket they play
-    // different opponents). Then the 7, 6, and 5 all win: the 5 and 6 meet, so only one can.
-    const picks: Winners = {
-      'AFC-WC-1': 'AFC-2',
-      'AFC-WC-2': 'AFC-6',
-      'AFC-WC-3': 'AFC-5',
-      'AFC-DIV-1': 'AFC-6',
-      'AFC-DIV-2': 'AFC-5',
-    };
-    expect(participants('AFC-DIV-1', picks)).toEqual(['AFC-1', 'AFC-6']);
-    expect(participants('AFC-DIV-2', picks)).toEqual(['AFC-2', 'AFC-5']);
+  it('scores stage 2 on the real matchups, whatever the Wild Card picks were', () => {
+    const results = { ...chalkWildCard, 'AFC-WC-1': 'AFC-7', 'AFC-DIV-1': 'AFC-7' };
+    const picks = { ...chalkWildCard, 'AFC-DIV-1': 'AFC-7' };
+    expect(score(picks, results).points).toBe(5 + 2);
+  });
 
-    const results = { 'AFC-WC-1': 'AFC-7', 'AFC-WC-2': 'AFC-6', 'AFC-WC-3': 'AFC-5' };
-    expect(participants('AFC-DIV-2', results)).toEqual(['AFC-5', 'AFC-6']);
-    const s = score(picks, results);
-    expect(s.points).toBe(2);
-    expect(s.maxPoints).toBe(2 + 2); // one of the two Divisional picks, not both
+  it('drops later picks of a team that has been knocked out, and unpicked games once locked', () => {
+    const picks = { ...chalkBracket };
+    const results = { ...chalkWildCard, 'AFC-DIV-1': 'AFC-4' }; // the 1 seed loses
+    const s = score(picks, results); // stage 2 locked
+    expect(s.points).toBe(6);
+    // Alive: AFC-DIV-2 (2), NFC-DIV-1 (2), NFC-DIV-2 (2), NFC-CONF (4). Out: AFC-CONF, SB (AFC-1).
+    expect(s.maxPoints).toBe(6 + 2 + 2 + 2 + 4);
+    expect(score({ ...chalkWildCard }, chalkWildCard).maxPoints).toBe(6);
   });
 
   it('marks losers as eliminated', () => {
     expect(eliminatedTeams({ 'AFC-WC-1': 'AFC-7' })).toEqual(new Set(['AFC-2']));
+  });
+});
+
+describe('nextLocks', () => {
+  const games = (over: Record<string, { kickoff: number | null; winner: string | null }>) =>
+    Object.fromEntries(GAMES.map((g) => [g.id, over[g.id] ?? { kickoff: null, winner: null }]));
+
+  it('locks the Wild Card picks at the first Wild Card kickoff, the bracket at the first Divisional one', () => {
+    const g = games({
+      'AFC-WC-1': { kickoff: 1000, winner: null },
+      'NFC-WC-2': { kickoff: 900, winner: null },
+      'AFC-DIV-1': { kickoff: 5000, winner: null },
+      'NFC-DIV-2': { kickoff: 4000, winner: null },
+    });
+    expect(nextLocks({}, g, 0)).toEqual({ lockAt: 900, divLockAt: 4000 });
+  });
+
+  it("doesn't lock the bracket when a Wild Card result goes in", () => {
+    const g = games({ 'AFC-WC-1': { kickoff: null, winner: 'AFC-2' } });
+    expect(nextLocks({}, g, 100)).toEqual({ lockAt: 100, divLockAt: null });
   });
 });
 

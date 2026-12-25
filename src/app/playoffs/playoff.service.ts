@@ -16,27 +16,53 @@ import { getDb } from '../core/firebase';
 import { environment } from '../../environments/environment';
 import { AuthService } from '../services/auth.service';
 import { PoolService } from '../services/pool.service';
-import { GAMES, TEAM_IDS, isConsistent, nextLockAt, participants, prune, type TeamId, type Winners } from './bracket';
-import { isPlayoffLocked, type PlayoffBracket, type PlayoffDoc, type StoredPlayoffGame } from './playoff.model';
+import {
+  BRACKET_IDS,
+  GAMES,
+  TEAM_IDS,
+  WILD_CARD_IDS,
+  isConsistent,
+  laterBracket,
+  nextLocks,
+  participants,
+  prune,
+  wildCardDone,
+  type Stage,
+  type TeamId,
+  type Winners,
+} from './bracket';
+import {
+  isBracketLocked,
+  isPlayoffLocked,
+  resultsOf,
+  type PlayoffBracket,
+  type PlayoffDoc,
+  type StoredPlayoffGame,
+} from './playoff.model';
 
-/** Saved picks are pruned on read, so a stale or hand-edited document can't produce impossible picks. */
-function picksOf(data: DocumentData | undefined): Winners {
+/** Each stage's picks live in their own collection, so the rules can hide them until that stage locks. */
+const COLLECTION: Record<Stage, string> = { wildCard: 'brackets', bracket: 'divisional' };
+const STAGE_IDS: Record<Stage, string[]> = { wildCard: WILD_CARD_IDS, bracket: BRACKET_IDS };
+
+/**
+ * A stage's saved picks, limited to that stage's games. Stage-2 picks are checked against the
+ * real Wild Card results where they're used (laterBracket), not here.
+ */
+function picksOf(data: DocumentData | undefined, stage: Stage): Winners {
   const raw = (data?.['picks'] ?? {}) as Record<string, unknown>;
   const clean: Winners = {};
-  for (const g of GAMES) if (typeof raw[g.id] === 'string') clean[g.id] = raw[g.id] as string;
-  return prune(clean);
-}
-
-function toBracket(id: string, data: DocumentData | undefined): PlayoffBracket {
-  return { uid: id, displayName: String(data?.['displayName'] ?? 'Unknown'), picks: picksOf(data) };
+  for (const id of STAGE_IDS[stage]) if (typeof raw[id] === 'string') clean[id] = raw[id] as string;
+  return stage === 'wildCard' ? prune(clean) : clean;
 }
 
 /**
  * The playoff bracket pool.
  *
  * Firestore layout (separate from the Sunday pool's weeks/ collection):
- *   playoffs/{season}                  PlayoffDoc — teams, kickoffs, results, lockAt. Admin-written.
- *   playoffs/{season}/brackets/{uid}   one bracket per player, writable until lockAt.
+ *   playoffs/{season}                    PlayoffDoc — teams, kickoffs, results, both locks. Admin-written.
+ *   playoffs/{season}/brackets/{uid}     stage 1: Wild Card picks, writable until lockAt.
+ *   playoffs/{season}/divisional/{uid}   stage 2: Divisional-on picks, writable once every Wild
+ *                                        Card game is final, until divLockAt.
  *
  * The season comes from config/app.season, the same number the Sunday pool runs on.
  */
@@ -62,6 +88,17 @@ export class PlayoffService {
   readonly now = signal(Date.now());
   readonly lockAt = computed(() => this.playoff()?.lockAt ?? null);
   readonly isLocked = computed(() => isPlayoffLocked(this.playoff(), this.now()));
+  readonly divLockAt = computed(() => this.playoff()?.divLockAt ?? null);
+  readonly isBracketLocked = computed(() => isBracketLocked(this.playoff(), this.now()));
+  /** Every Wild Card game is final, so the real Divisional matchups are known. */
+  readonly wildCardDone = computed(() => wildCardDone(resultsOf(this.playoff())));
+  /** The stage players can pick right now, if any. */
+  readonly openStage = computed<Stage | null>(() => {
+    if (!this.playoff()) return null;
+    if (!this.isLocked()) return 'wildCard';
+    if (this.wildCardDone() && !this.isBracketLocked()) return 'bracket';
+    return null;
+  });
 
   private unsub: Unsubscribe | null = null;
 
@@ -110,19 +147,24 @@ export class PlayoffService {
 
   // --- Brackets ---
 
+  private myRef(stage: Stage) {
+    return doc(this.db, 'playoffs', this.id(), COLLECTION[stage], this.uid());
+  }
+
   /**
-   * Your saved bracket, live. `fromServer` is false while the answer comes from this device's
+   * One stage of your picks, live. `fromServer` is false while the answer comes from this device's
    * cache; `pending` is true for the echo of a save from this tab that the server hasn't confirmed.
    */
-  watchMyBracket(
+  watchMyPicks(
+    stage: Stage,
     next: (picks: Winners, meta: { pending: boolean; fromServer: boolean; exists: boolean }) => void,
     error: (e: unknown) => void,
   ): Unsubscribe {
     return onSnapshot(
-      doc(this.db, 'playoffs', this.id(), 'brackets', this.uid()),
+      this.myRef(stage),
       { includeMetadataChanges: true },
       (snap) =>
-        next(picksOf(snap.data()), {
+        next(picksOf(snap.data(), stage), {
           pending: snap.metadata.hasPendingWrites,
           fromServer: !snap.metadata.fromCache,
           exists: snap.exists(),
@@ -131,25 +173,83 @@ export class PlayoffService {
     );
   }
 
-  async getMyBracket(): Promise<Winners> {
-    const snap = await getDoc(doc(this.db, 'playoffs', this.id(), 'brackets', this.uid()));
-    return picksOf(snap.data());
+  async getMyPicks(stage: Stage): Promise<Winners> {
+    return picksOf((await getDoc(this.myRef(stage))).data(), stage);
   }
 
-  /** Everyone's brackets, live. Readable by admins any time, and by everyone once picks lock. */
-  watchAllBrackets(next: (brackets: PlayoffBracket[]) => void, error: (e: unknown) => void): Unsubscribe {
-    return onSnapshot(
-      collection(this.db, 'playoffs', this.id(), 'brackets'),
-      (snap) => next(snap.docs.map((d) => toBracket(d.id, d.data()))),
-      error,
+  /** Both stages of your picks in one map, live. */
+  watchMyBracket(next: (picks: Winners) => void, error: (e: unknown) => void): Unsubscribe {
+    const parts: Record<Stage, Winners> = { wildCard: {}, bracket: {} };
+    const emit = () => next({ ...parts.wildCard, ...parts.bracket });
+    const unsubs = (['wildCard', 'bracket'] as Stage[]).map((stage) =>
+      onSnapshot(
+        this.myRef(stage),
+        (snap) => {
+          parts[stage] = picksOf(snap.data(), stage);
+          emit();
+        },
+        error,
+      ),
     );
+    return () => unsubs.forEach((u) => u());
   }
 
-  async saveMyBracket(picks: Winners): Promise<void> {
-    if (!isConsistent(picks)) throw new Error('Each pick must be a team you advanced to that game.');
+  /**
+   * Everyone's picks, live, both stages merged per player. Wild Card picks are readable by
+   * everyone once they lock; Divisional-on picks once the bracket locks. Admins can read both any
+   * time. Pass `withBracket: false` to leave stage 2 out (it would be refused).
+   */
+  watchAllBrackets(
+    next: (brackets: PlayoffBracket[]) => void,
+    error: (e: unknown) => void,
+    withBracket = true,
+  ): Unsubscribe {
+    const parts: Record<Stage, Map<string, { name: string; picks: Winners }>> = {
+      wildCard: new Map(),
+      bracket: new Map(),
+    };
+    const emit = () => {
+      const uids = new Set([...parts.wildCard.keys(), ...parts.bracket.keys()]);
+      next(
+        [...uids].map((uid) => {
+          const a = parts.wildCard.get(uid);
+          const b = parts.bracket.get(uid);
+          return {
+            uid,
+            displayName: b?.name ?? a?.name ?? 'Unknown',
+            picks: { ...(a?.picks ?? {}), ...(b?.picks ?? {}) },
+          };
+        }),
+      );
+    };
+    const stages: Stage[] = withBracket ? ['wildCard', 'bracket'] : ['wildCard'];
+    const unsubs = stages.map((stage) =>
+      onSnapshot(
+        collection(this.db, 'playoffs', this.id(), COLLECTION[stage]),
+        (snap) => {
+          parts[stage] = new Map(
+            snap.docs.map((d) => [d.id, { name: String(d.data()['displayName'] ?? 'Unknown'), picks: picksOf(d.data(), stage) }]),
+          );
+          emit();
+        },
+        error,
+      ),
+    );
+    return () => unsubs.forEach((u) => u());
+  }
+
+  /** Saves one stage of your picks; the rules refuse it outside that stage's window. */
+  async saveMyPicks(stage: Stage, picks: Winners): Promise<void> {
+    const ids = STAGE_IDS[stage];
+    if (Object.keys(picks).some((id) => !ids.includes(id))) throw new Error('Those games are in the other stage.');
+    const fits =
+      stage === 'wildCard'
+        ? isConsistent(picks)
+        : Object.entries(picks).every(([id, t]) => laterBracket(picks, resultsOf(this.playoff()))[id] === t);
+    if (!fits) throw new Error('Each pick must be a team you advanced to that game.');
     const user = this.auth.user();
     if (!user) throw new Error('Please sign in.');
-    await setDoc(doc(this.db, 'playoffs', this.id(), 'brackets', user.uid), {
+    await setDoc(this.myRef(stage), {
       uid: user.uid,
       displayName: (this.auth.displayName() || 'Player').slice(0, 40),
       picks,
@@ -189,6 +289,7 @@ export class PlayoffService {
       teams: {},
       games: Object.fromEntries(GAMES.map((g) => [g.id, { kickoff: null, winner: null }])),
       lockAt: null,
+      divLockAt: null,
       updatedAt: serverTimestamp(),
     });
   }
@@ -216,9 +317,10 @@ export class PlayoffService {
           }),
         ),
         lockAt: current.lockAt ?? null,
+        divLockAt: current.divLockAt ?? null,
       };
       mutate(data);
-      data.lockAt = nextLockAt(current.lockAt, Object.values(data.games), Date.now());
+      Object.assign(data, nextLocks(current, data.games, Date.now()));
       tx.set(ref, { ...data, updatedAt: serverTimestamp() });
     });
   }
@@ -261,21 +363,25 @@ export class PlayoffService {
   }
 
   /**
-   * Wipes test data before the real playoffs: every kickoff and result, the Manual flags, and the
-   * lock, which reopens picks. A normal save never moves a passed lock later, so only this can
-   * unlock. Optionally clears the seeds and deletes every bracket too.
+   * Wipes test data before the real playoffs: every kickoff and result, the Manual flags, and both
+   * locks, which reopens Wild Card picks. A normal save never moves a passed lock later, so only
+   * this can unlock. Optionally clears the seeds and deletes everyone's picks (both stages) too.
    */
   async resetPlayoff(opts: { clearSeeds: boolean; deleteBrackets: boolean }): Promise<number> {
     const id = this.id();
     let deleted = 0;
     if (opts.deleteBrackets) {
-      const snap = await getDocs(collection(this.db, 'playoffs', id, 'brackets'));
-      for (let i = 0; i < snap.docs.length; i += 400) {
-        const batch = writeBatch(this.db);
-        for (const d of snap.docs.slice(i, i + 400)) batch.delete(d.ref);
-        await batch.commit();
+      const players = new Set<string>();
+      for (const name of Object.values(COLLECTION)) {
+        const snap = await getDocs(collection(this.db, 'playoffs', id, name));
+        for (let i = 0; i < snap.docs.length; i += 400) {
+          const batch = writeBatch(this.db);
+          for (const d of snap.docs.slice(i, i + 400)) batch.delete(d.ref);
+          await batch.commit();
+        }
+        snap.docs.forEach((d) => players.add(d.id));
       }
-      deleted = snap.size;
+      deleted = players.size;
     }
     const ref = doc(this.db, 'playoffs', id);
     await runTransaction(this.db, async (tx) => {
@@ -289,6 +395,7 @@ export class PlayoffService {
           GAMES.map((g) => [g.id, { kickoff: null, winner: null, manual: false, espnId: null }]),
         ),
         lockAt: null,
+        divLockAt: null,
         updatedAt: serverTimestamp(),
       });
     });
